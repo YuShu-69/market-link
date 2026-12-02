@@ -5,12 +5,20 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "start": "tsx --env-file-if-exists=.env server/index.ts",
+    "server": "tsx --env-file-if-exists=.env server/index.ts",
+    "dev:all": "concurrently -k \"pnpm server\" \"pnpm dev\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:server": "vitest run server",
+    "typecheck:server": "tsc -p server/tsconfig.json"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.11",
     "cytoscape": "^3.30.2",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.187.0",
@@ -18,10 +26,14 @@
   },
   "devDependencies": {
     "@types/cytoscape": "^3.21.8",
+    "@types/node": "^22.20.7",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^10.1.0",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
     "vitest": "^2.1.8"

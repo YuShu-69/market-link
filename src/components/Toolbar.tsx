@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useGraphStore } from '../store/graphStore';
+import { useAIStore } from '../store/aiStore';
 import { CATEGORY_META } from '../config/categories';
 import { SCENARIOS } from '../datasource/DataSource';
 import type { DataSourceMode } from '../types';
@@ -27,6 +28,7 @@ export default function Toolbar({ onApplyScenario }: { onApplyScenario: (baselin
   const scenarioName = useGraphStore((s) => s.scenarioName);
   const cfg = useGraphStore((s) => s.cfg);
   const setCfg = useGraphStore((s) => s.setCfg);
+  const setManagerOpen = useAIStore((s) => s.setManagerOpen);
 
   const [saveName, setSaveName] = useState('');
   const [showScenarios, setShowScenarios] = useState(false);
@@ -136,6 +138,10 @@ export default function Toolbar({ onApplyScenario }: { onApplyScenario: (baselin
             <input type="range" min={2} max={20} step={1} value={cfg.maxIterations} onChange={(e) => setCfg({ maxIterations: +e.target.value })} />
           </div>
         )}
+      </div>
+
+      <div className="toolbar-group">
+        <button onClick={() => setManagerOpen(true)} title="查看/回撤 AI 变更与分析日志">✦ AI 数据</button>
       </div>
     </header>
   );

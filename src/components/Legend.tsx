@@ -1,9 +1,21 @@
+import { useState } from 'react';
 import { CATEGORY_META } from '../config/categories';
 import { getLegendSwatch } from '../engine/color';
 
 export default function Legend() {
+  const [collapsed, setCollapsed] = useState(false);
+
+  if (collapsed) {
+    return (
+      <button className="legend collapsed" onClick={() => setCollapsed(false)} title="展开图例说明">
+        ☰ 图例
+      </button>
+    );
+  }
+
   return (
     <div className="legend">
+      <button className="legend-collapse" onClick={() => setCollapsed(true)} title="收起图例">▾ 收起</button>
       <div className="legend-block">
         <div className="legend-title">涨跌配色</div>
         <div className="legend-row">

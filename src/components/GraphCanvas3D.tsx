@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useGraphStore } from '../store/graphStore';
 import { CATEGORY_MAP, CATEGORY_META } from '../config/categories';
 import { getNodeColor, getDirectionArrow, formatChange } from '../engine/color';
+import { nextZoom3D } from '../engine/zoom';
 import type { Category, MarketNode } from '../types';
 
 // ---------- 类型 ----------
@@ -60,6 +61,7 @@ interface SceneCtx {
     fromPos: THREE.Vector3; toPos: THREE.Vector3;
     fromTarget: THREE.Vector3; toTarget: THREE.Vector3;
     start: number; duration: number;
+    resumeAutoRotate?: boolean;
   } | null;
 }
 
@@ -163,11 +165,14 @@ function computeLayout(nodes: MarketNode[]): Map<string, THREE.Vector3> {
   return result;
 }
 
-export default function GraphCanvas3D() {
+export default function GraphCanvas3D({ onWebGLUnavailable }: { onWebGLUnavailable?: () => void } = {}) {
   const mountRef = useRef<HTMLDivElement>(null);
   const ctxRef = useRef<SceneCtx | null>(null);
   const [failed, setFailed] = useState(false);
   const setViewMode = useGraphStore((s) => s.setViewMode);
+  // 用 ref 持有回调，避免加入「一次初始化」effect 的依赖导致重复建场景
+  const unavailableRef = useRef(onWebGLUnavailable);
+  unavailableRef.current = onWebGLUnavailable;
 
   const graph = useGraphStore((s) => s.graph);
   const selectedId = useGraphStore((s) => s.selectedId);
@@ -176,6 +181,7 @@ export default function GraphCanvas3D() {
   const categoryFilter = useGraphStore((s) => s.categoryFilter);
   const searchQuery = useGraphStore((s) => s.searchQuery);
   const searchNonce = useGraphStore((s) => s.searchNonce);
+  const zoomCommand = useGraphStore((s) => s.zoomCommand);
   const selectNode = useGraphStore((s) => s.selectNode);
 
   // ===== 初始化场景（一次） =====
@@ -192,9 +198,10 @@ export default function GraphCanvas3D() {
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     } catch {
-      // WebGL 不可用（老设备/禁用硬件加速）：自动降级回 2D，避免整页白屏
+      // WebGL2 不可用（老设备/禁用硬件加速）：自动降级回 2D 避免白屏，并通知上层给出提示
       setFailed(true);
       setViewMode('2d');
+      unavailableRef.current?.();
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -406,7 +413,10 @@ export default function GraphCanvas3D() {
         const e = 1 - Math.pow(1 - k, 3); // easeOutCubic
         camera.position.lerpVectors(ctx.focus.fromPos, ctx.focus.toPos, e);
         controls.target.lerpVectors(ctx.focus.fromTarget, ctx.focus.toTarget, e);
-        if (k >= 1) ctx.focus = null;
+        if (k >= 1) {
+          if (ctx.focus.resumeAutoRotate) controls.autoRotate = true;
+          ctx.focus = null;
+        }
       }
 
       controls.update();
@@ -675,9 +685,47 @@ export default function GraphCanvas3D() {
     selectNode(hit.mesh.userData.nodeId as string);
   }, [searchNonce, searchQuery, selectNode]);
 
+  // ===== 键盘缩放：] 放大 / [ 缩小 / 0|F 重置视图 =====
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx || ctx.disposed || zoomCommand.nonce === 0) return;
+    const { delta } = zoomCommand;
+    const minD = ctx.controls.minDistance;
+    const maxD = ctx.controls.maxDistance;
+
+    if (delta === 0) {
+      // 重置：回到初始相机位姿，恢复自动旋转
+      ctx.focus = {
+        fromPos: ctx.camera.position.clone(),
+        toPos: new THREE.Vector3(0, 25, 330),
+        fromTarget: ctx.controls.target.clone(),
+        toTarget: new THREE.Vector3(0, 0, 0),
+        start: performance.now(),
+        duration: 550,
+        resumeAutoRotate: true,
+      };
+      return;
+    }
+
+    // 沿当前视线方向拉近/拉远，钳制在合法距离区间
+    const dir = new THREE.Vector3().subVectors(ctx.camera.position, ctx.controls.target);
+    const dist = dir.length();
+    const nextDist = nextZoom3D(dist, delta, minD, maxD);
+    if (Math.abs(nextDist - dist) < 1) return; // 已到边界，忽略
+    dir.setLength(nextDist);
+    ctx.focus = {
+      fromPos: ctx.camera.position.clone(),
+      toPos: ctx.controls.target.clone().add(dir),
+      fromTarget: ctx.controls.target.clone(),
+      toTarget: ctx.controls.target.clone(),
+      start: performance.now(),
+      duration: 260,
+    };
+  }, [zoomCommand]);
+
   return (
     <div className="graph-canvas-3d" ref={mountRef}>
-      <div className="canvas3d-tip">🖱 拖动球体移动 · 空白处拖拽旋转 · 滚轮缩放 · 点击球体调控</div>
+      <div className="canvas3d-tip">🖱 拖动球体移动 · 空白处拖拽旋转 · 滚轮缩放 · [ ] 键缩放 · 0 重置 · 点击球体调控</div>
       <div className="canvas3d-badge">✦ 3D 星系视图</div>
     </div>
   );

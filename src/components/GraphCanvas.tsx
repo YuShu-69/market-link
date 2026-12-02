@@ -11,6 +11,7 @@ import {
   getEdgeColor,
   getEdgeWidth,
 } from '../engine/color';
+import { nextZoom2D } from '../engine/zoom';
 
 export default function GraphCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -23,6 +24,21 @@ export default function GraphCanvas() {
   const highlightNodeIds = useGraphStore((s) => s.highlightNodeIds);
   const categoryFilter = useGraphStore((s) => s.categoryFilter);
   const searchQuery = useGraphStore((s) => s.searchQuery);
+  const zoomCommand = useGraphStore((s) => s.zoomCommand);
+
+  // 键盘缩放：[ 缩小 / ] 放大 / 0|F 重置视图（以视口中心为锚点）
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || zoomCommand.nonce === 0) return;
+    const { delta } = zoomCommand;
+    if (delta === 0) {
+      cy.animate({ fit: { eles: cy.elements(), padding: 40 } }, { duration: 250 });
+      return;
+    }
+    const level = nextZoom2D(cy.zoom(), delta);
+    const center = { x: cy.width() / 2, y: cy.height() / 2 };
+    cy.zoom({ level, renderedPosition: center });
+  }, [zoomCommand]);
 
   // 初始化 Cytoscape（一次）
   useEffect(() => {

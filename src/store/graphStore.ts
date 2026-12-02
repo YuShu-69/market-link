@@ -64,10 +64,24 @@ interface GraphStore {
   searchQuery: string;
   /** 搜索提交计数器：每次提交（含重复词）自增，用于触发 3D 相机的重新聚焦 */
   searchNonce: number;
+  /** 缩放指令：delta=1 放大 / -1 缩小 / 0 重置视图；nonce 每次自增保证重复按键也触发 */
+  zoomCommand: { delta: number; nonce: number };
 
   // 操作
   setViewMode: (mode: ViewMode) => void;
   setNodeChange: (id: string, changePercent: number) => void;
+  /** V2：一次性应用 AI 分析结果（新增节点/边 + 多节点涨跌），整批触发联动并入一次撤销栈 */
+  applyAIImpacts: (payload: {
+    newNodes: MarketNode[];
+    newEdges: MarketEdge[];
+    triggers: Array<{ id: string; delta: number }>;
+  }) => void;
+  /** V2：复演一条历史 AI 变更（跨会话恢复被刷新的新增节点/边与涨跌幅） */
+  replayChange: (change: {
+    addedNodes: MarketNode[];
+    addedEdges: MarketEdge[];
+    modifiedNodes: Array<{ id: string; before: number; after: number }>;
+  }) => { restoredNodes: number; restoredEdges: number; restoredChanges: number };
   applyQuotes: (quotes: Record<string, number>) => void;
   applyScenarioBaseline: (baseline: Record<string, number>) => void;
   setCfg: (patch: Partial<PropagationConfig>) => void;
@@ -79,6 +93,8 @@ interface GraphStore {
   setSearchQuery: (q: string) => void;
   /** 提交搜索（区别于实时输入）：写入查询并自增计数器 */
   submitSearch: (q: string) => void;
+  /** 请求画布缩放（由快捷键 / 按钮触发），2D 与 3D 画布各自监听执行 */
+  requestZoom: (delta: number) => void;
   clearHighlight: () => void;
   undo: () => void;
   redo: () => void;
@@ -127,6 +143,7 @@ export const useGraphStore = create<GraphStore>((set, get) => ({
   categoryFilter: null,
   searchQuery: '',
   searchNonce: 0,
+  zoomCommand: { delta: 0, nonce: 0 },
 
   setViewMode: (mode) => set({ viewMode: mode, selectedId: null, activeEdgeIds: [], highlightNodeIds: [] }),
   setNodeChange: (id, changePercent) => {
@@ -144,6 +161,91 @@ export const useGraphStore = create<GraphStore>((set, get) => ({
       activeEdgeIds: [...new Set(Object.values(result.traces).flat().map((t) => t.edgeId!).filter(Boolean))],
       highlightNodeIds: Object.keys(result.deltas),
     });
+  },
+
+  applyAIImpacts: ({ newNodes, newEdges, triggers }) => {
+    const state = get();
+    const base = cloneGraph(state.graph);
+    // 1) 加入新增节点/边
+    for (const n of newNodes) {
+      if (!base.nodes[n.id]) base.nodes[n.id] = { ...n };
+    }
+    const existingEdgeIds = new Set(base.edges.map((e) => e.id));
+    for (const e of newEdges) {
+      if (!existingEdgeIds.has(e.id)) base.edges.push({ ...e });
+    }
+    // 2) 在新图基础上做批量传导
+    const validTriggers = triggers.filter((t) => !!base.nodes[t.id]);
+    const result = propagateBatch(base, validTriggers, state.cfg);
+    for (const [id, d] of Object.entries(result.deltas)) {
+      if (base.nodes[id]) {
+        base.nodes[id].changePercent = +(base.nodes[id].changePercent + d).toFixed(2);
+      }
+    }
+    const past = [...state.past, cloneGraph(state.graph)].slice(-HISTORY_LIMIT);
+    set({
+      past,
+      future: [],
+      graph: base,
+      traces: result.traces,
+      activeEdgeIds: [...new Set(Object.values(result.traces).flat().map((t) => t.edgeId!).filter(Boolean))],
+      highlightNodeIds: Object.keys(result.deltas),
+    });
+  },
+
+  replayChange: ({ addedNodes, addedEdges, modifiedNodes }) => {
+    const state = get();
+    const base = cloneGraph(state.graph);
+    let restoredNodes = 0;
+    let restoredEdges = 0;
+
+    // 1) 补齐新增节点（去重：已存在则跳过）
+    for (const n of addedNodes || []) {
+      if (!n || !n.id) continue;
+      if (!base.nodes[n.id]) { base.nodes[n.id] = { ...n }; restoredNodes++; }
+    }
+    // 2) 补齐新增边（按 id 去重）
+    const edgeIds = new Set(base.edges.map((e) => e.id));
+    for (const e of addedEdges || []) {
+      if (!e || !e.id) continue;
+      if (!edgeIds.has(e.id)) { base.edges.push({ ...e }); edgeIds.add(e.id); restoredEdges++; }
+    }
+    // 3) 恢复被修改节点的涨跌幅到 after（以当前值为基准算增量，避免重复叠加）
+    const triggers: Array<{ id: string; delta: number }> = [];
+    let restoredChanges = 0;
+    for (const m of modifiedNodes || []) {
+      const node = base.nodes[m.id];
+      if (!node) continue;
+      const delta = +(m.after - node.changePercent).toFixed(2);
+      if (Math.abs(delta) > 0.001) { triggers.push({ id: m.id, delta }); restoredChanges++; }
+      else node.changePercent = m.after;
+    }
+
+    // 4) 传导 + 一次性撤销栈
+    let traces: GraphStore['traces'] = {};
+    let activeEdgeIds: string[] = [];
+    let highlightNodeIds: string[] = [];
+    if (triggers.length > 0) {
+      const result = propagateBatch(base, triggers, state.cfg);
+      for (const [id, d] of Object.entries(result.deltas)) {
+        if (base.nodes[id]) base.nodes[id].changePercent = +(base.nodes[id].changePercent + d).toFixed(2);
+      }
+      traces = result.traces;
+      activeEdgeIds = [...new Set(Object.values(result.traces).flat().map((t) => t.edgeId!).filter(Boolean))];
+      highlightNodeIds = Object.keys(result.deltas);
+    } else {
+      highlightNodeIds = (modifiedNodes || []).map((m) => m.id).filter((id) => !!base.nodes[id]);
+    }
+
+    set({
+      past: [...state.past, cloneGraph(state.graph)].slice(-HISTORY_LIMIT),
+      future: [],
+      graph: base,
+      traces,
+      activeEdgeIds,
+      highlightNodeIds,
+    });
+    return { restoredNodes, restoredEdges, restoredChanges };
   },
 
   applyQuotes: (quotes) => {
@@ -184,6 +286,7 @@ export const useGraphStore = create<GraphStore>((set, get) => ({
   setCategoryFilter: (cat) => set({ categoryFilter: cat }),
   setSearchQuery: (q) => set({ searchQuery: q }),
   submitSearch: (q) => set((s) => ({ searchQuery: q, searchNonce: s.searchNonce + 1 })),
+  requestZoom: (delta) => set((s) => ({ zoomCommand: { delta, nonce: s.zoomCommand.nonce + 1 } })),
   clearHighlight: () => set({ activeEdgeIds: [], highlightNodeIds: [] }),
 
   undo: () => {

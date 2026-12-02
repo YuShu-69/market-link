@@ -3,20 +3,7 @@ import { useGraphStore } from '../store/graphStore';
 import { CATEGORY_MAP } from '../config/categories';
 import { getNodeDescription } from '../config/descriptions';
 import { getNodeColor, getDirectionArrow, formatChange } from '../engine/color';
-import type { TraceStep } from '../types';
-
-/** 递归展开溯源链，返回从触发根到当前节点的路径描述 */
-function buildTracePath(nodeId: string, traces: Record<string, TraceStep[]>): string[] {
-  const paths: string[] = [];
-  const steps = traces[nodeId] ?? [];
-  for (const step of steps) {
-    if (!step.parentId) continue;
-    const upstream = buildTracePath(step.parentId, traces);
-    const seg = `${step.parentId} --(w ${step.edgeId})--> ${nodeId}: ${step.contribution >= 0 ? '+' : ''}${step.contribution.toFixed(2)}%`;
-    paths.push(...(upstream.length ? upstream.map((p) => `${p}  →  ${seg}`) : [seg]));
-  }
-  return paths.slice(0, 5); // 最多展示 5 条路径
-}
+import { buildTracePath } from '../engine/trace';
 
 export default function NodePanel() {
   const selectedId = useGraphStore((s) => s.selectedId);
