@@ -116,6 +116,15 @@ export default function GraphCanvas() {
           },
         },
         {
+          // V3：数据驱动边用虚线 + 青色，与专家规则边区分（权重来源可视化 T8）
+          selector: 'edge[origin = "data"]',
+          style: {
+            'line-style': 'dashed',
+            'line-dash-pattern': [6, 4],
+            'line-color': 'data(color)',
+          },
+        },
+        {
           selector: 'edge.dimmed',
           style: { 'opacity': 0.08 },
         },
@@ -178,6 +187,7 @@ export default function GraphCanvas() {
         target: e.target,
         color: getEdgeColor(e.weight),
         width: getEdgeWidth(e.weight),
+        origin: e.origin,
       };
       const el = cy.getElementById(e.id);
       if (el.length > 0) el.data(data);

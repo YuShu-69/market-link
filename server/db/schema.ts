@@ -61,3 +61,42 @@ export const users = sqliteTable('users', {
   role: text('role').notNull().default('user'),
   createdAt: integer('created_at').notNull(),
 });
+
+// ===== V3 新增表 =====
+
+/** 历史行情日线（V3-T4）：node_id + date 唯一 */
+export const history = sqliteTable('history', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  nodeId: text('node_id').notNull(),
+  date: text('date').notNull(),       // YYYY-MM-DD
+  close: real('close').notNull(),
+  fetchedAt: integer('fetched_at').notNull(),
+});
+
+/** 相关性矩阵缓存（V3-T5）：每对节点一个窗口的相关系数 */
+export const correlation = sqliteTable('correlation', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  nodeA: text('node_a').notNull(),
+  nodeB: text('node_b').notNull(),
+  r: real('r').notNull(),             // Pearson 相关系数 [-1,1]
+  window: integer('window').notNull(),// 计算窗口（交易日）
+  sampleSize: integer('sample_size').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+/**
+ * 运行参数配置（V3-T10）：所有可调参数 + 帮助元数据。
+ * 系统级参数管理员在后台改；用户级覆盖存 localStorage 不入库。
+ */
+export const appConfig = sqliteTable('app_config', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  category: text('category').notNull().default('system'), // system | user-default
+  label: text('label').notNull().default(''),
+  description: text('description').notNull().default(''),
+  minValue: real('min_value'),
+  maxValue: real('max_value'),
+  defaultValue: text('default_value').notNull().default(''),
+  unit: text('unit').notNull().default(''),
+  updatedAt: integer('updated_at').notNull(),
+});

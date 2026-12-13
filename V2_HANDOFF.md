@@ -216,4 +216,70 @@ pnpm build                   # 生产构建 -> dist/
 
 ---
 
+---
+
+## 13. V3 开发进度（2026-12-13 起，持续更新）
+
+> V3 范围：真实行情 + 历史相关性矩阵动态权重 + 混合层（10 任务 T1–T10，4 批次）。文档依据：资料库《V3技术架构方案（最终定稿）》《V3开发任务清单（最终定稿）》、PRD v1.5。
+
+### 已完成：批次 A（真实行情，T1–T3）
+
+| 任务 | 内容 | 实现位置 |
+|---|---|---|
+| T1 | 行情适配层：新浪（主力）/ CoinGecko / FRED 三 adapter + QuoteService 聚合 | `server/datasource/adapters/`、`server/datasource/QuoteService.ts` |
+| T2 | symbolMap + 缓存降频(30s 可配 5/30/60) + 指数退避重试 + 源健康状态 | `server/datasource/symbolMap.ts`、`QuoteService.ts` |
+| T3 | 前端实时模式：RealDataSource + Toolbar「● 实时行情(V3)」切换 + 连接状态提示 | `src/datasource/RealDataSource.ts`、`App.tsx`、`Toolbar.tsx` |
+
+**新增 API**：`GET /api/quotes`、`POST /api/quotes/refresh`、`GET /api/quotes/status`、`GET/PUT /api/quotes/config`；`/api/health` 增加 quotes 源状态。
+
+**实测结论**：真实行情接口返回 15 板块真实涨跌幅（新浪为主，与实时数据一致）；缓存命中 0.056s；CoinGecko/FRED 沙箱不可达时正确降级（degraded）不影响新浪；真机浏览器验证实时模式节点显示真实涨跌、状态提示正常。
+
+**环境要点**：沙箱透明代理需 Node 信任代理 CA——`server/datasource/proxyCA.ts` 检测 `/etc/zeroproxy-tls/ca-bundle.pem` 存在时自动设置 `NODE_EXTRA_CA_CERTS`，本地/线上无此文件零影响。node 用 v22（`/root/.nvm/versions/node/v22.22.3/bin`，PATH 里的 v22.13.1 已失效）；pnpm/agent-browser 同在该 bin 目录。
+
+**美债数据源（重要变更）**：原 FRED API 需注册 key，但用户反馈 FRED 网站无法注册/登录；且 FRED 官网 CSV 端点实测响应 13 秒。**已改用美国财政部官方每日收益率 CSV（免 key、免注册、2 秒返回、官方权威）**，解析 `2 Yr`/`10 Yr` 列，保留 adapter id `fred` 与 symbol（DGS2/DGS10）不变。`FRED_API_KEY` 已废弃、不再需要。实测 `/api/quotes` 节点数从 15 增至 17（ust10y/ust2y 真实数据接入）。同时把重试策略从 4 次尝试缩到 2 次，避免不可达源拖慢整体（首次拉取 13s、缓存命中毫秒级）。
+
+### 已完成：批次 B（历史 + 相关性，T4–T5）
+
+| 任务 | 内容 | 实现位置 |
+|---|---|---|
+| T4 | 历史日线拉取入库（250 交易日）+ `history` 表 + 定时/手动更新 + 查询接口 | `server/datasource/historySource.ts`、`server/db/schema.ts`、`server/engine/historyScheduler.ts` |
+| T5 | 60 日滚动 Pearson + 日期对齐 + \|r\|<0.3 过滤 + `correlation` 表 | `server/engine/correlation.ts`（纯函数）、`correlationService.ts` |
+
+**新增 API**：`GET /api/history/stats`、`GET /api/history/:nodeId`、`POST /api/history/refresh?days=250`、`GET /api/weights?window=60`、`POST /api/weights/recompute?window=60&threshold=0.3`。
+
+**实测结论**：3 节点（ashare/csi300/gem）× 250 日 = 750 条历史入库；相关性矩阵算出 3 对（r≈0.98，符合 A 股指数高度相关的常识）；日线查询、矩阵查询正常。定时调度器每日北京时间 15:30 自动刷新+重算（`V3_HISTORY_CRON=0` 可关闭）。
+
+**覆盖限制**：新浪 K 线接口仅支持 A 股指数（ashare/csi300/gem）；港股/美股/期货/外汇/加密无历史源，留空降级——相关性矩阵只基于有真实历史的板块对，不用假数据污染权重。待批次 C 可考虑接入更多历史源扩充覆盖。
+
+### 已完成：批次 C（权重与混合，T6–T8）
+
+| 任务 | 内容 | 实现位置 |
+|---|---|---|
+| T6 | MarketEdge 加 weightRule/weightData；resolveEdgeWeight 按模式解析（rule=data 缺省0/mixed），propagate 传导逻辑不动 | `src/types.ts`、`src/engine/weight.ts`、`src/store/graphStore.ts` |
+| T7 | 三模式切换（规则/数据/混合）+ α=0.6 滑块 + features 加 data_driven/mixed_mode 开关 | `Toolbar.tsx`、`graphStore.setWeightMode/setAlpha`、`.env` features |
+| T8 | 数据边样式区分（2D 虚线青色 / 3D 青色）+ 图例「连线权重来源」+「相关性≠因果」提示 | `GraphCanvas.tsx`、`GraphCanvas3D.tsx`、`Legend.tsx` |
+
+**关键设计**：`edge.weight` 仍是引擎读取值；模式切换时用 `applyWeightMode` 重算 weight（视图配置，不入撤销栈）；`injectDataWeights` 把 `/api/weights` 的 r 注入节点对（有边则写 weightData，无边则新建 origin='data' 边）。App 启动自动拉取矩阵注入。
+
+**实测结论**：真机验证三模式切换、α 滑块、图例来源说明、2D 数据边视觉全部正常、零运行时错误；89 项单测全绿（含权重解析 6 项）。
+
+### 已完成：批次 D（收尾，T9–T10）— V3 全部完成
+
+| 任务 | 内容 | 实现位置 |
+|---|---|---|
+| T9 | 端到端联调：实时行情→数据权重→三模式联动跑通；单测覆盖相关性/权重融合/模式切换/配置 | 全链路，`93 项单测` |
+| T10 | `app_config` 表（含 label/description/min/max/default 帮助元数据）+ `GET/PUT /api/admin/config` + 用户级覆盖(localStorage) + 相关性参数改后自动重算 + 后台配置面板 UI | `server/db/schema.ts`、`server/engine/configService.ts`、`server/routes/adminConfig.ts`、`src/config/runtimeConfig.ts`、`src/components/AdminConfigPanel.tsx` |
+
+**新增 API**：`GET/PUT /api/admin/config`、`POST /api/admin/config/:key/reset`、`POST /api/admin/recalc`。
+
+**关键设计**：系统级参数（相关性窗口 60/阈值 0.3/回溯 250）管理员后台改、即时生效，相关性参数变更自动触发历史重拉+矩阵重算；用户级参数（α/刷新频率）前端 localStorage 覆盖不改系统默认；每个参数带帮助文案防误调；V3 基础版无鉴权（V4 接入用户分级）。
+
+**实测结论**：配置读取/更新/范围校验/reset/手动重算/自动重算全部通过；后台面板真机渲染正常、帮助文案与范围清晰、零错误；93 项单测全绿。
+
+### V3 状态：✅ 全部 10 个任务（T1–T10）完成，4 批次全部交付
+
+**待办**：V2.1 OCR（延后，V4 前补）、V4 产品化（用户体系/看板/鉴权/云部署）。
+
+---
+
 *免责声明：本工具为金融认知与情景推演沙盘，不构成任何投资建议。*

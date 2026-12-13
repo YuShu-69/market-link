@@ -40,6 +40,14 @@ export default function Legend() {
           ))}
         </div>
       </div>
+      <div className="legend-block">
+        <div className="legend-title">连线权重来源</div>
+        <div className="legend-row">
+          <span className="edge-sample rule" /> 专家规则（实线）
+          <span className="edge-sample data" /> 历史数据（虚线/青色）
+        </div>
+        <div className="legend-note">数据权重=历史相关性，<b>相关性 ≠ 因果</b>，仅供认知推演</div>
+      </div>
       <div className="disclaimer">
         ⚠ 本工具为金融认知与情景推演沙盘，联动结果基于专家经验规则，<b>不构成任何投资建议</b>，非行情预测或荐股工具。
       </div>

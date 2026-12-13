@@ -12,6 +12,7 @@ import type {
 import { createDefaultGraph } from '../config/defaultGraph';
 import { DEFAULT_PROPAGATION } from '../config/categories';
 import { propagateBatch } from '../engine/propagate';
+import { applyWeightMode, injectWeightData } from '../engine/weight';
 
 const SCENARIO_KEY = 'market-link:scenarios';
 const HISTORY_LIMIT = 50;
@@ -66,6 +67,11 @@ interface GraphStore {
   searchNonce: number;
   /** 缩放指令：delta=1 放大 / -1 缩小 / 0 重置视图；nonce 每次自增保证重复按键也触发 */
   zoomCommand: { delta: number; nonce: number };
+  /** V3：权重来源模式与混合系数 */
+  weightMode: import('../types').WeightMode;
+  alpha: number;
+  /** V3：数据权重是否已注入（避免重复注入） */
+  weightDataReady: boolean;
 
   // 操作
   setViewMode: (mode: ViewMode) => void;
@@ -95,6 +101,12 @@ interface GraphStore {
   submitSearch: (q: string) => void;
   /** 请求画布缩放（由快捷键 / 按钮触发），2D 与 3D 画布各自监听执行 */
   requestZoom: (delta: number) => void;
+  /** V3：切换权重模式（rule/data/mixed），重算边生效权重，不入撤销栈 */
+  setWeightMode: (mode: import('../types').WeightMode) => void;
+  /** V3：设置混合系数 α 并重算边权重 */
+  setAlpha: (alpha: number) => void;
+  /** V3：注入相关性数据权重到图（首次拉取后调用） */
+  injectDataWeights: (pairs: Array<{ nodeA: string; nodeB: string; r: number }>) => void;
   clearHighlight: () => void;
   undo: () => void;
   redo: () => void;
@@ -144,6 +156,9 @@ export const useGraphStore = create<GraphStore>((set, get) => ({
   searchQuery: '',
   searchNonce: 0,
   zoomCommand: { delta: 0, nonce: 0 },
+  weightMode: 'rule',
+  alpha: 0.6,
+  weightDataReady: false,
 
   setViewMode: (mode) => set({ viewMode: mode, selectedId: null, activeEdgeIds: [], highlightNodeIds: [] }),
   setNodeChange: (id, changePercent) => {
@@ -287,6 +302,28 @@ export const useGraphStore = create<GraphStore>((set, get) => ({
   setSearchQuery: (q) => set({ searchQuery: q }),
   submitSearch: (q) => set((s) => ({ searchQuery: q, searchNonce: s.searchNonce + 1 })),
   requestZoom: (delta) => set((s) => ({ zoomCommand: { delta, nonce: s.zoomCommand.nonce + 1 } })),
+
+  setWeightMode: (mode) => set((s) => ({
+    weightMode: mode,
+    // 重算边生效权重；模式切换属视图配置，不入撤销栈
+    graph: { ...s.graph, edges: applyWeightMode(s.graph.edges, { mode, alpha: s.alpha }) },
+  })),
+
+  setAlpha: (alpha) => set((s) => {
+    const a = Math.max(0, Math.min(1, alpha));
+    return {
+      alpha: a,
+      graph: { ...s.graph, edges: applyWeightMode(s.graph.edges, { mode: s.weightMode, alpha: a }) },
+    };
+  }),
+
+  injectDataWeights: (pairs) => set((s) => {
+    if (pairs.length === 0 || s.weightDataReady) return {};
+    const { edges } = injectWeightData(s.graph.edges, pairs);
+    // 注入后按当前模式重算生效权重
+    const applied = applyWeightMode(edges, { mode: s.weightMode, alpha: s.alpha });
+    return { graph: { ...s.graph, edges: applied }, weightDataReady: true };
+  }),
   clearHighlight: () => set({ activeEdgeIds: [], highlightNodeIds: [] }),
 
   undo: () => {

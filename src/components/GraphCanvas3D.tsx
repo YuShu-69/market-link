@@ -30,6 +30,13 @@ interface EdgeObj {
   target: string;
   weight: number;
   offset: number;
+  origin: string;
+}
+
+/** V3 T8：按权重来源决定 3D 边基色（数据边青色，规则边蓝/紫） */
+function edgeBaseColor(weight: number, origin: string): THREE.Color {
+  if (origin === 'data') return new THREE.Color(0x2dd4bf); // 青色=数据驱动
+  return weight >= 0 ? new THREE.Color(0x3f6fd0) : new THREE.Color(0x8e3fbf);
 }
 
 interface SceneCtx {
@@ -577,9 +584,9 @@ export default function GraphCanvas3D({ onWebGLUnavailable }: { onWebGLUnavailab
       const b = ctx.layout.get(e.target);
       if (!a || !b) continue;
       const geo = new THREE.BufferGeometry().setFromPoints([a.clone(), b.clone()]);
-      const col = e.weight >= 0 ? new THREE.Color(0x3f6fd0) : new THREE.Color(0x8e3fbf);
+      const col = edgeBaseColor(e.weight, e.origin);
       const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
-        color: col, transparent: true, opacity: 0.32, depthWrite: false,
+        color: col, transparent: true, opacity: e.origin === 'data' ? 0.5 : 0.32, depthWrite: false,
       }));
       const flow = new THREE.Mesh(
         new THREE.SphereGeometry(1.8, 8, 8),
@@ -589,6 +596,7 @@ export default function GraphCanvas3D({ onWebGLUnavailable }: { onWebGLUnavailab
       const edgeObj: EdgeObj = {
         line, flow, source: e.source, target: e.target, weight: e.weight,
         offset: (e.id.charCodeAt(0) * 3 + e.id.length) % 100 / 100,
+        origin: e.origin,
       };
       ctx.edges.set(e.id, edgeObj);
       ctx.edgeGroup.add(line, flow);
@@ -636,7 +644,7 @@ export default function GraphCanvas3D({ onWebGLUnavailable }: { onWebGLUnavailab
     }
     for (const [id, e] of ctx.edges) {
       const active = ctx.activeIds.has(id);
-      e.line.material.color.copy(active ? new THREE.Color(0xff9800) : new THREE.Color(e.weight >= 0 ? 0x3f6fd0 : 0x8e3fbf));
+      e.line.material.color.copy(active ? new THREE.Color(0xff9800) : edgeBaseColor(e.weight, e.origin));
       e.line.material.opacity = active ? 0.95 : 0.3;
       e.flow.visible = active;
     }

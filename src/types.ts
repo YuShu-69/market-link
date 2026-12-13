@@ -43,10 +43,15 @@ export interface MarketEdge {
   id: string;
   source: string;                 // 触发因子节点 id
   target: string;                 // 被影响节点 id
-  weight: number;                 // 关联强度 -1~1，正=同向，负=反向
+  weight: number;                 // 最终生效权重 -1~1（引擎读取值，V3 按模式写入解析结果）
+  weightRule?: number;            // V3：专家规则权重（缺省时取 weight）
+  weightData?: number;            // V3：历史相关性权重（缺省时取 0）
   triggerDirection?: TriggerDirection; // 触发方向限定（可选）
-  origin: EdgeSource;             // 关联来源（rule/data/user/ai）
+  origin: EdgeSource;             // 关联来源（rule/data/user/ai/data）
 }
+
+/** V3：权重来源模式 */
+export type WeightMode = 'rule' | 'data' | 'mixed';
 
 /** 图状态 */
 export interface GraphState {
@@ -84,7 +89,19 @@ export interface Scenario {
 }
 
 /** 数据源运行模式 */
-export type DataSourceMode = 'random' | 'scenario';
+export type DataSourceMode = 'random' | 'scenario' | 'realtime';
+
+/** 行情源健康状态（V3） */
+export type QuoteSourceStatus = 'connected' | 'degraded' | 'disconnected';
+
+/** 行情源健康信息（V3） */
+export interface SourceHealthInfo {
+  id: string;
+  status: QuoteSourceStatus;
+  lastOkAt: number | null;
+  lastError: string | null;
+  consecutiveFailures: number;
+}
 
 /** 数据源接口（可拔插） */
 export interface DataSource {

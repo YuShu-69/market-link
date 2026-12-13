@@ -65,6 +65,32 @@ export async function getFeatures(): Promise<{ features: Record<string, boolean>
   return request('/api/features');
 }
 
+/** V3：拉取相关性矩阵（数据驱动权重的来源） */
+export async function getWeights(window = 60): Promise<{
+  window: number;
+  pairs: Array<{ nodeA: string; nodeB: string; r: number; sampleSize: number }>;
+}> {
+  return request(`/api/weights?window=${window}`);
+}
+
+/** V3-T10：运行参数配置（含帮助元数据） */
+export interface ConfigItem {
+  key: string;
+  value: string;
+  category: string;
+  label: string;
+  description: string;
+  minValue: number | null;
+  maxValue: number | null;
+  defaultValue: string;
+  unit: string;
+  updatedAt: number;
+}
+
+export async function getAdminConfig(): Promise<{ items: ConfigItem[]; note: string }> {
+  return request('/api/admin/config');
+}
+
 // ===== 数据结构（与后端对齐） =====
 export interface ChangeRecord {
   id: number;

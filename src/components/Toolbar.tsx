@@ -3,9 +3,23 @@ import { useGraphStore } from '../store/graphStore';
 import { useAIStore } from '../store/aiStore';
 import { CATEGORY_META } from '../config/categories';
 import { SCENARIOS } from '../datasource/DataSource';
-import type { DataSourceMode } from '../types';
+import type { DataSourceMode, SourceHealthInfo, WeightMode } from '../types';
 
-export default function Toolbar({ onApplyScenario }: { onApplyScenario: (baseline: Record<string, number>) => void }) {
+export interface QuoteStatusView {
+  status: string;
+  sources: SourceHealthInfo[];
+  lastUpdate: number | null;
+}
+
+export default function Toolbar({
+  onApplyScenario,
+  quoteStatus,
+  onOpenAdminConfig,
+}: {
+  onApplyScenario: (baseline: Record<string, number>) => void;
+  quoteStatus?: QuoteStatusView;
+  onOpenAdminConfig?: () => void;
+}) {
   const viewMode = useGraphStore((s) => s.viewMode);
   const setViewMode = useGraphStore((s) => s.setViewMode);
   const mode = useGraphStore((s) => s.mode);
@@ -28,6 +42,11 @@ export default function Toolbar({ onApplyScenario }: { onApplyScenario: (baselin
   const scenarioName = useGraphStore((s) => s.scenarioName);
   const cfg = useGraphStore((s) => s.cfg);
   const setCfg = useGraphStore((s) => s.setCfg);
+  // V3 权重模式
+  const weightMode = useGraphStore((s) => s.weightMode);
+  const setWeightMode = useGraphStore((s) => s.setWeightMode);
+  const alpha = useGraphStore((s) => s.alpha);
+  const setAlpha = useGraphStore((s) => s.setAlpha);
   const setManagerOpen = useAIStore((s) => s.setManagerOpen);
 
   const [saveName, setSaveName] = useState('');
@@ -83,6 +102,20 @@ export default function Toolbar({ onApplyScenario }: { onApplyScenario: (baselin
         </div>
       </div>
 
+      <div className="toolbar-group weight-group">
+        <div className="seg">
+          <button className={weightMode === 'rule' ? 'active' : ''} onClick={() => setWeightMode('rule')} title="仅用专家规则权重（V2 行为）">规则</button>
+          <button className={weightMode === 'data' ? 'active' : ''} onClick={() => setWeightMode('data')} title="仅用历史相关性权重">数据</button>
+          <button className={weightMode === 'mixed' ? 'active' : ''} onClick={() => setWeightMode('mixed')} title="规则与数据加权融合">混合</button>
+        </div>
+        {weightMode === 'mixed' && (
+          <span className="alpha-ctrl" title="专家规则占比 α，其余为历史数据">
+            α <input type="range" min={0} max={1} step={0.05} value={alpha} onChange={(e) => setAlpha(+e.target.value)} />
+            <b>{alpha.toFixed(2)}</b>
+          </span>
+        )}
+      </div>
+
       {mode === 'simulation' && (
         <div className="toolbar-group">
           <select
@@ -93,9 +126,20 @@ export default function Toolbar({ onApplyScenario }: { onApplyScenario: (baselin
               if (m === 'random') onApplyScenario({});
             }}
           >
+            <option value="realtime">● 实时行情(V3)</option>
             <option value="random">随机游走</option>
             {Object.keys(SCENARIOS).map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
+          {datasourceMode === 'realtime' && quoteStatus && (
+            <span
+              className={`quote-status ${quoteStatus.status}`}
+              title={quoteStatus.sources.map((s) => `${s.id}: ${s.status}`).join(' · ')}
+            >
+              {quoteStatus.status === 'connected' ? '🟢 已连接' :
+               quoteStatus.status === 'connecting' ? '🟡 连接中' :
+               quoteStatus.status === 'degraded' ? '🟠 部分重连' : '🔴 断连'}
+            </span>
+          )}
         </div>
       )}
 
@@ -142,6 +186,7 @@ export default function Toolbar({ onApplyScenario }: { onApplyScenario: (baselin
 
       <div className="toolbar-group">
         <button onClick={() => setManagerOpen(true)} title="查看/回撤 AI 变更与分析日志">✦ AI 数据</button>
+        <button onClick={() => onOpenAdminConfig?.()} title="系统/用户参数配置（含帮助说明）">⚙ 后台配置</button>
       </div>
     </header>
   );

@@ -14,9 +14,24 @@ import { analyzeRoute } from './routes/analyze';
 import { graphRoute } from './routes/graph';
 import { logsRoute } from './routes/logs';
 import { reservedRoute } from './routes/features';
+import { quotesRoute } from './routes/quotes';
+import { historyWeightsRoute } from './routes/historyWeights';
+import { adminConfigRoute } from './routes/adminConfig';
+import { registerRecalcHandler } from './engine/configService';
+import { recompute, refreshHistory } from './engine/correlationService';
 import { getProvider } from './llm/providers';
+import { getQuoteService } from './datasource/QuoteService';
+import { startHistoryScheduler } from './engine/historyScheduler';
 
 initDb();
+// V3-T10：相关性参数（窗口/阈值/回溯）变更时自动重算矩阵
+registerRecalcHandler((window, threshold, days) => {
+  // 回溯天数变化需重新拉历史；异步执行不阻塞配置接口
+  refreshHistory(days)
+    .then(() => { const r = recompute(window, threshold); console.log(`[config] 参数变更触发重算: ${r.pairs} 对 (window=${window}, threshold=${threshold}, days=${days})`); })
+    .catch((err) => console.warn('[config] 重算失败:', err instanceof Error ? err.message : err));
+});
+startHistoryScheduler();
 
 const app = new Hono();
 
@@ -31,6 +46,10 @@ app.get('/api/health', (c) => {
     ok: true,
     service: 'market-link-server',
     provider: getProvider().id,
+    quotes: {
+      status: getQuoteService().getOverallStatus(),
+      sources: getQuoteService().getSourceHealth(),
+    },
     time: new Date().toISOString(),
   });
 });
@@ -39,6 +58,9 @@ app.route('/api', analyzeRoute);
 app.route('/api/graph', graphRoute);
 app.route('/api', logsRoute);
 app.route('/api', reservedRoute);
+app.route('/api', quotesRoute);
+app.route('/api', historyWeightsRoute);
+app.route('/api', adminConfigRoute);
 
 // 生产单端口部署：由同一 Hono 服务托管前端构建产物（dist/），/api 同源无需跨域。
 // 静态资源目录可用 STATIC_DIR 覆盖；dist 不存在时（纯后端开发）自动跳过。
