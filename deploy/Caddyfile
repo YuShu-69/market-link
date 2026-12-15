@@ -1,0 +1,28 @@
+# MarketLink 汇脉 · Caddy 反向代理 + 自动 HTTPS（V4-T9）
+# 用法：caddy run --config /etc/caddy/Caddyfile  或  systemctl restart caddy
+# Caddy 自动向 Let's Encrypt 申请/续期证书，无需手动配置 certbot。
+
+# 正式域名（把 yechuge888.com 换成实际注册的域名；www 与非 www 都指向本机）
+www.yechuge888.com, yechuge888.com {
+    # 反向代理到 Hono 单端口全栈服务
+    reverse_proxy 127.0.0.1:3001 {
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
+
+    # 安全响应头
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # 访问日志（可用于 PV/UV 分析，应用内也有埋点表）
+    log {
+        output file /var/log/caddy/marketlink-access.log {
+            roll_size 10mb
+            roll_keep 5
+        }
+    }
+}

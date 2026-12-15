@@ -14,8 +14,26 @@ import { DEFAULT_PROPAGATION } from '../config/categories';
 import { propagateBatch } from '../engine/propagate';
 import { applyWeightMode, injectWeightData } from '../engine/weight';
 
-const SCENARIO_KEY = 'market-link:scenarios';
+/** V4-T5：场景按用户分区存储，游客用 guest，登录用户用 u<id>（跨用户不可见） */
+const SCENARIO_KEY_PREFIX = 'market-link:scenarios:';
+const SCENARIO_LEGACY_KEY = 'market-link:scenarios'; // V3 存量全局场景，迁移给游客
 const HISTORY_LIMIT = 50;
+
+/** 当前场景归属分区（'guest' | 'u<id>'），由 AppRouter 依据登录态设置 */
+let scenarioOwner = 'guest';
+
+function scenarioKey(owner: string): string { return `${SCENARIO_KEY_PREFIX}${owner}`; }
+
+/** 存量迁移：旧全局 key 的数据迁到 guest 分区（仅一次） */
+function migrateLegacyScenarios(): void {
+  try {
+    if (localStorage.getItem(SCENARIO_LEGACY_KEY) && !localStorage.getItem(scenarioKey('guest'))) {
+      const raw = localStorage.getItem(SCENARIO_LEGACY_KEY) || '[]';
+      localStorage.setItem(scenarioKey('guest'), raw);
+      localStorage.removeItem(SCENARIO_LEGACY_KEY);
+    }
+  } catch { /* ignore */ }
+}
 
 function cloneGraph(g: GraphState): GraphState {
   return {
@@ -24,18 +42,18 @@ function cloneGraph(g: GraphState): GraphState {
   };
 }
 
-function loadScenarios(): Scenario[] {
+function loadScenarios(owner: string = scenarioOwner): Scenario[] {
   try {
-    const raw = localStorage.getItem(SCENARIO_KEY);
+    const raw = localStorage.getItem(scenarioKey(owner));
     return raw ? (JSON.parse(raw) as Scenario[]) : [];
   } catch {
     return [];
   }
 }
 
-function persistScenarios(list: Scenario[]): void {
+function persistScenarios(list: Scenario[], owner: string = scenarioOwner): void {
   try {
-    localStorage.setItem(SCENARIO_KEY, JSON.stringify(list));
+    localStorage.setItem(scenarioKey(owner), JSON.stringify(list));
   } catch {
     /* 存储不可用时静默降级 */
   }
@@ -120,6 +138,8 @@ interface GraphStore {
   saveScenario: (name: string) => void;
   loadScenario: (name: string) => void;
   deleteScenario: (name: string) => void;
+  /** V4-T5：切换场景归属分区（登录/登出时调用），重新加载对应用户的场景 */
+  setScenarioOwner: (userId: number | null) => void;
 }
 
 /** 手动调控（多因子一次性生效的语义）：以触发节点为源做一次批量传导，写回全图增量 */
@@ -137,6 +157,9 @@ function applyPropagation(
   }
   return { graph: next, result };
 }
+
+// 模块加载时迁移 V3 存量场景到 guest 分区（只迁移一次）
+migrateLegacyScenarios();
 
 export const useGraphStore = create<GraphStore>((set, get) => ({
   viewMode: '3d',
@@ -451,5 +474,12 @@ export const useGraphStore = create<GraphStore>((set, get) => ({
     const list = get().scenarios.filter((x) => x.name !== name);
     persistScenarios(list);
     set({ scenarios: list });
+  },
+
+  setScenarioOwner: (userId) => {
+    const owner = userId ? `u${userId}` : 'guest';
+    if (owner === scenarioOwner) return; // 同一分区不重载
+    scenarioOwner = owner;
+    set({ scenarios: loadScenarios(owner), scenarioName: '' });
   },
 }));

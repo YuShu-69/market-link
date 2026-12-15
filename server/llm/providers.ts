@@ -7,6 +7,8 @@
  */
 import type { AIAnalysisResult } from '../../src/ai/types';
 import { buildPrompt, validateAnalysisResult, repairResult } from './prompt';
+import { sqlite } from '../db/client';
+import { decryptSecret } from '../auth/crypto';
 
 export interface LLMProvider {
   /** 供应商标识 */
@@ -20,7 +22,7 @@ class OpenAICompatibleProvider implements LLMProvider {
   readonly id: string;
   private model: string;
   private baseUrl: string;
-  private apiKey: string;
+  readonly apiKey: string; // 暴露给 getProvider 做 Key 变更检测（后台改 Key 即时生效）
 
   constructor(id: string, opts: { model: string; baseUrl: string; apiKey: string }) {
     this.id = id;
@@ -104,10 +106,30 @@ class MockProvider implements LLMProvider {
   }
 }
 
-/** 按环境变量创建 provider */
+/**
+ * 读取生效的 LLM API Key（V4-T18 接入）：
+ * 优先级 = 后台加密存的 Key（app_config.secret:llm）> .env 的 LLM_API_KEY > 空。
+ * 后台填入即生效——管理员无需接触解密细节，系统自动AES解密后使用。
+ * 解密失败（密钥被换/数据损坏）时回退 .env，不阻断服务。
+ */
+export function resolveApiKey(): string {
+  try {
+    const row = sqlite.prepare("SELECT value FROM app_config WHERE key = 'secret:llm'").get() as { value: string } | undefined;
+    if (row?.value) {
+      const decrypted = decryptSecret(row.value);
+      if (decrypted) return decrypted;
+      console.warn('[LLM] 后台 Key 解密失败，回退 .env 的 LLM_API_KEY');
+    }
+  } catch {
+    // app_config 表不存在等：静默回退（兼容老库/测试）
+  }
+  return process.env.LLM_API_KEY || '';
+}
+
+/** 按环境变量 + 后台配置创建 provider */
 export function createProvider(): LLMProvider {
   const name = (process.env.LLM_PROVIDER || 'deepseek').toLowerCase();
-  const apiKey = process.env.LLM_API_KEY || '';
+  const apiKey = resolveApiKey();
 
   if (name === 'mock' || !apiKey) {
     if (!apiKey && name !== 'mock') {
@@ -133,10 +155,15 @@ export function createProvider(): LLMProvider {
   return new MockProvider();
 }
 
-/** 单例（进程内复用） */
+/** 单例（进程内复用）；后台改 Key 后自动重建，即时生效 */
 let providerInstance: LLMProvider | null = null;
 export function getProvider(): LLMProvider {
-  if (!providerInstance) providerInstance = createProvider();
+  const effectiveKey = resolveApiKey();
+  const currentKey = providerInstance instanceof OpenAICompatibleProvider ? providerInstance.apiKey : '';
+  // Key 变了（后台填入/更换/清除）→ 重建 provider；Mock 无 key 时不重复建
+  if (!providerInstance || (effectiveKey !== currentKey && (effectiveKey || currentKey))) {
+    providerInstance = createProvider();
+  }
   return providerInstance;
 }
 /** 测试用重置 */

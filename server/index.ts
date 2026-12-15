@@ -9,7 +9,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import fs from 'node:fs';
 import path from 'node:path';
-import { initDb } from './db/client';
+import { initDb, migrateOwnerAttribution } from './db/client';
 import { analyzeRoute } from './routes/analyze';
 import { graphRoute } from './routes/graph';
 import { logsRoute } from './routes/logs';
@@ -17,6 +17,11 @@ import { reservedRoute } from './routes/features';
 import { quotesRoute } from './routes/quotes';
 import { historyWeightsRoute } from './routes/historyWeights';
 import { adminConfigRoute } from './routes/adminConfig';
+import { authRoute } from './routes/auth';
+import { memberRoute } from './routes/member';
+import { adminOpsRoute } from './routes/adminOps';
+import { ensureDefaultAdmin } from './auth/bootstrap';
+import { startMembershipScheduler } from './services/membershipScheduler';
 import { registerRecalcHandler } from './engine/configService';
 import { recompute, refreshHistory } from './engine/correlationService';
 import { getProvider } from './llm/providers';
@@ -24,6 +29,10 @@ import { getQuoteService } from './datasource/QuoteService';
 import { startHistoryScheduler } from './engine/historyScheduler';
 
 initDb();
+// V4-T1：初始化默认管理员（异步，失败不阻断启动但明确告警）
+ensureDefaultAdmin()
+  .then(() => { migrateOwnerAttribution(); }) // admin 就绪后把 NULL 归属数据迁给它（首次启动时序）
+  .catch((err) => console.warn('[bootstrap] 默认管理员初始化失败:', err instanceof Error ? err.message : err));
 // V3-T10：相关性参数（窗口/阈值/回溯）变更时自动重算矩阵
 registerRecalcHandler((window, threshold, days) => {
   // 回溯天数变化需重新拉历史；异步执行不阻塞配置接口
@@ -32,6 +41,7 @@ registerRecalcHandler((window, threshold, days) => {
     .catch((err) => console.warn('[config] 重算失败:', err instanceof Error ? err.message : err));
 });
 startHistoryScheduler();
+startMembershipScheduler();
 
 const app = new Hono();
 
@@ -54,6 +64,9 @@ app.get('/api/health', (c) => {
   });
 });
 
+app.route('/api', authRoute);
+app.route('/api', memberRoute);
+app.route('/api', adminOpsRoute);
 app.route('/api', analyzeRoute);
 app.route('/api/graph', graphRoute);
 app.route('/api', logsRoute);

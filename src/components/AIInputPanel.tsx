@@ -13,6 +13,7 @@ export default function AIInputPanel() {
   const setInputText = useAIStore((s) => s.setInputText);
   const loading = useAIStore((s) => s.loading);
   const error = useAIStore((s) => s.error);
+  const errorCode = useAIStore((s) => s.errorCode);
   const runAnalyze = useAIStore((s) => s.runAnalyze);
 
   if (!inputOpen) {
@@ -43,7 +44,14 @@ export default function AIInputPanel() {
         rows={3}
         disabled={loading}
       />
-      {error && <div className="ai-error">⚠ {error}</div>}
+      {error && (
+        <div className="ai-error">
+          ⚠ {error}
+          {errorCode === 'QUOTA_EXCEEDED' && (
+            <a className="ai-upgrade-link" href="/member-plans">购买会员，解锁无限分析 →</a>
+          )}
+        </div>
+      )}
       <div className="ai-input-actions">
         <span className="ai-input-hint">结果可逐条修正后再应用到脑图</span>
         <button className="ai-analyze-btn" onClick={runAnalyze} disabled={loading || !inputText.trim()}>

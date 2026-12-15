@@ -6,7 +6,8 @@
 import { Hono } from 'hono';
 import { db } from '../db/client';
 import { analysisLogs } from '../db/schema';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, and } from 'drizzle-orm';
+import { resolveOwnerId } from '../middleware/owner';
 
 export const logsRoute = new Hono();
 
@@ -39,7 +40,10 @@ function toRecord(row: typeof analysisLogs.$inferSelect) {
 /** 查询历史（文档路径 /analysis/logs，兼容 /logs） */
 const listHandler = async (c: import('hono').Context) => {
   const limit = Math.min(Number(c.req.query('limit')) || 50, 200);
-  const rows = await db.select().from(analysisLogs).orderBy(desc(analysisLogs.id)).limit(limit);
+  const { userId } = await resolveOwnerId(c);
+  const rows = await db.select().from(analysisLogs)
+    .where(eq(analysisLogs.userId, userId))
+    .orderBy(desc(analysisLogs.id)).limit(limit);
   return c.json({ logs: rows.map(toRecord) });
 };
 logsRoute.get('/analysis/logs', listHandler);
@@ -54,6 +58,7 @@ const createHandler = async (c: import('hono').Context) => {
     return c.json({ error: '请求体不是合法 JSON' }, 400);
   }
   if (body.inputType !== 'text' && body.inputType !== 'url') return c.json({ error: 'inputType 非法' }, 400);
+  const { userId } = await resolveOwnerId(c);
   const result = await db.insert(analysisLogs).values({
     createdAt: Date.now(),
     inputType: body.inputType,
@@ -64,6 +69,7 @@ const createHandler = async (c: import('hono').Context) => {
     changeId: body.changeId ?? null,
     model: String(body.model || ''),
     durationMs: Number(body.durationMs) || 0,
+    userId,
   }).returning();
   return c.json({ ok: true, log: toRecord(result[0]) }, 201);
 };
@@ -74,7 +80,9 @@ logsRoute.post('/logs', createHandler);
 const detailHandler = async (c: import('hono').Context) => {
   const id = Number(c.req.param('id'));
   if (!Number.isInteger(id)) return c.json({ error: 'id 非法' }, 400);
-  const rows = await db.select().from(analysisLogs).where(eq(analysisLogs.id, id)).limit(1);
+  const { userId } = await resolveOwnerId(c);
+  const rows = await db.select().from(analysisLogs)
+    .where(and(eq(analysisLogs.id, id), eq(analysisLogs.userId, userId))).limit(1);
   if (!rows.length) return c.json({ error: '未找到' }, 404);
   return c.json({ log: toRecord(rows[0]) });
 };

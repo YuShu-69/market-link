@@ -8,8 +8,12 @@
 import { Hono } from 'hono';
 import { getAllConfig, updateConfig, resetConfig } from '../engine/configService';
 import { recompute } from '../engine/correlationService';
+import { requireRole } from '../middleware/auth';
 
 export const adminConfigRoute = new Hono();
+
+// V4-T3：后台接口全部仅管理员可访问（V3 裸奔问题修复）
+adminConfigRoute.use('/admin/*', requireRole('admin'));
 
 adminConfigRoute.get('/admin/config', (c) => {
   return c.json({

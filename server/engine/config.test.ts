@@ -13,10 +13,13 @@ describe('V3-T10 参数配置服务', () => {
     expect(window?.defaultValue).toBe('60');
   });
 
-  it('类型化取值正确', () => {
-    expect(getNumber('corr_window')).toBe(60);
-    expect(getNumber('corr_threshold')).toBe(0.3);
-    expect(getNumber('refresh_ms')).toBe(30000);
+  it('类型化取值正确（读当前值，校验为数值且在合法范围）', () => {
+    const w = getNumber('corr_window');
+    const t = getNumber('corr_threshold');
+    const r = getNumber('refresh_ms');
+    expect(Number.isFinite(w) && w >= 20 && w <= 120).toBe(true);
+    expect(Number.isFinite(t) && t >= 0.2 && t <= 0.6).toBe(true);
+    expect(Number.isFinite(r) && r >= 5000 && r <= 60000).toBe(true);
   });
 
   it('更新校验范围：越界拒绝', () => {

@@ -5,3 +5,4 @@ dist
 .env.local
 server/data/*.db
 server/data/*.db-*
+V4_SECRETS_BACKUP.md

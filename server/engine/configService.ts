@@ -74,11 +74,16 @@ export function updateConfig(key: string, rawValue: unknown): {
 } {
   const item = getAllConfig().find((c) => c.key === key);
   if (!item) return { ok: false, error: `未知参数 ${key}` };
-  const value = String(rawValue);
-  const num = Number(value);
-  if (!Number.isFinite(num)) return { ok: false, error: `${key} 必须是数值` };
-  if (item.minValue !== null && num < item.minValue) return { ok: false, error: `${key} 不能小于 ${item.minValue}` };
-  if (item.maxValue !== null && num > item.maxValue) return { ok: false, error: `${key} 不能大于 ${item.maxValue}` };
+  const value = String(rawValue).trim();
+  const hasRange = item.minValue !== null || item.maxValue !== null;
+  if (hasRange) {
+    // 有范围约束的参数必须是数值（价格/窗口/阈值等）
+    const num = Number(value);
+    if (!Number.isFinite(num)) return { ok: false, error: `${key} 必须是数值` };
+    if (item.minValue !== null && num < item.minValue) return { ok: false, error: `${key} 不能小于 ${item.minValue}` };
+    if (item.maxValue !== null && num > item.maxValue) return { ok: false, error: `${key} 不能大于 ${item.maxValue}` };
+  }
+  // 无范围约束（如微信号）允许任意字符串；空值也允许（清空配置）
 
   const now = Date.now();
   sqlite.prepare('UPDATE app_config SET value=?, updated_at=? WHERE key=?').run(value, now, key);
@@ -94,6 +99,11 @@ export function updateConfig(key: string, rawValue: unknown): {
     }
   }
   return { ok: true, item: getAllConfig().find((c) => c.key === key), recalcTriggered };
+}
+
+/** 失效配置缓存（供 asset 类如二维码的独立写入后调用） */
+export function invalidateConfigCache(): void {
+  cache = null;
 }
 
 /** 恢复某参数为默认值 */

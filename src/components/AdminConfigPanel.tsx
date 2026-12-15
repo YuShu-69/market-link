@@ -16,6 +16,54 @@ export default function AdminConfigPanel({ open, onClose }: { open: boolean; onC
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
   const setAlpha = useGraphStore((s) => s.setAlpha);
+  // 二维码上传
+  const [qrcode, setQrcode] = useState('/wechat-qrcode.png');
+  const [qrCustom, setQrCustom] = useState(false);
+  const [qrUploading, setQrUploading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    fetch('/api/admin/qrcode', { credentials: 'same-origin' })
+      .then((r) => r.json()).then((d) => {
+        if (d.ok) { setQrcode(d.qrcode); setQrCustom(!!d.custom); }
+      }).catch(() => {});
+  }, [open]);
+
+  const uploadQrcode = (file: File | undefined) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { setMsg('请选择 PNG/JPEG/WEBP 图片'); return; }
+    if (file.size > 1_000_000) { setMsg('图片过大（上限约 1MB）'); return; }
+    setQrUploading(true);
+    setMsg('');
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const dataUrl = String(reader.result);
+        const res = await fetch('/api/admin/qrcode', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+          body: JSON.stringify({ dataUrl }),
+        });
+        const d = await res.json() as { ok: boolean; error?: string };
+        if (!d.ok) { setMsg(d.error || '上传失败'); return; }
+        setQrcode(dataUrl); setQrCustom(true); setMsg('二维码已更新，会员购买页即时生效');
+      } catch { setMsg('上传失败：无法连接后端'); }
+      finally { setQrUploading(false); }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const resetQrcode = async () => {
+    setQrUploading(true);
+    try {
+      const res = await fetch('/api/admin/qrcode', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        body: JSON.stringify({ dataUrl: '' }),
+      });
+      const d = await res.json() as { ok: boolean };
+      if (d.ok) { setQrcode('/wechat-qrcode.png'); setQrCustom(false); setMsg('已恢复内置默认二维码'); }
+    } catch { setMsg('恢复失败'); }
+    finally { setQrUploading(false); }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -55,7 +103,7 @@ export default function AdminConfigPanel({ open, onClose }: { open: boolean; onC
     setMsg('');
     const payload: Record<string, string> = {};
     for (const item of items) {
-      if (item.category === 'system' && editing[item.key] !== undefined && editing[item.key] !== item.value) {
+      if ((item.category === 'system' || item.category === 'pricing' || item.category === 'legal') && editing[item.key] !== undefined && editing[item.key] !== item.value) {
         payload[item.key] = editing[item.key];
       }
     }
@@ -90,7 +138,9 @@ export default function AdminConfigPanel({ open, onClose }: { open: boolean; onC
   };
 
   const systemItems = items.filter((i) => i.category === 'system');
-  const userItems = items.filter((i) => i.category !== 'system');
+  const pricingItems = items.filter((i) => i.category === 'pricing');
+  const legalItems = items.filter((i) => i.category === 'legal');
+  const userItems = items.filter((i) => i.category === 'user-default');
 
   const renderItem = (item: ConfigItem) => (
     <div key={item.key} className="admin-config-item">
@@ -102,16 +152,17 @@ export default function AdminConfigPanel({ open, onClose }: { open: boolean; onC
       <div className="admin-config-desc">{item.description}</div>
       <div className="admin-config-ctrl">
         <input
-          type="number"
+          type={item.minValue === null && item.maxValue === null ? 'text' : 'number'}
           min={item.minValue ?? undefined}
           max={item.maxValue ?? undefined}
           step={item.key === 'alpha' || item.key === 'corr_threshold' ? 0.05 : 1}
+          placeholder={item.key === 'contact_wechat' ? '填写微信号，用户购买时展示' : undefined}
           value={effective(item)}
           onChange={(e) => setEditing((ed) => ({ ...ed, [item.key]: e.target.value }))}
         />
         <span className="unit">{item.unit}</span>
         <span className="range">建议 {item.minValue}~{item.maxValue}{item.unit} · 默认 {item.defaultValue}</span>
-        {item.category === 'system' ? (
+        {item.category === 'system' || item.category === 'pricing' || item.category === 'legal' ? (
           <button className="mini" onClick={() => setEditing((ed) => ({ ...ed, [item.key]: item.defaultValue }))}>默认</button>
         ) : (
           <>
@@ -142,6 +193,39 @@ export default function AdminConfigPanel({ open, onClose }: { open: boolean; onC
             <button onClick={manualRecalc}>↻ 手动重算矩阵</button>
           </div>
         </div>
+        {pricingItems.length > 0 && (
+          <div className="admin-config-section">
+            <div className="admin-config-title">会员定价与购买引导（管理员）</div>
+            {pricingItems.map(renderItem)}
+            <div className="admin-config-actions">
+              <button className="primary" disabled={saving} onClick={saveSystem}>{saving ? '保存中…' : '保存定价配置'}</button>
+            </div>
+            <div className="qrcode-upload-block">
+              <div className="admin-config-title">作者微信二维码</div>
+              <div className="admin-config-desc">上传后会员购买页即时展示；留空则用内置二维码。{qrCustom ? '当前为自定义图片。' : '当前为内置默认图片。'}</div>
+              <div className="qrcode-upload-row">
+                <img className="qrcode-preview" src={qrcode} alt="当前二维码" />
+                <div className="qrcode-upload-ctrl">
+                  <label className="qrcode-upload-btn">
+                    {qrUploading ? '上传中…' : '📷 上传二维码'}
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={qrUploading}
+                      onChange={(e) => { uploadQrcode(e.target.files?.[0]); e.target.value = ''; }} />
+                  </label>
+                  {qrCustom && <button className="mini" onClick={resetQrcode} disabled={qrUploading}>恢复默认</button>}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+        {legalItems.length > 0 && (
+          <div className="admin-config-section">
+            <div className="admin-config-title">站点法律信息（页脚版权与备案）</div>
+            {legalItems.map(renderItem)}
+            <div className="admin-config-actions">
+              <button className="primary" disabled={saving} onClick={saveSystem}>{saving ? '保存中…' : '保存站点信息'}</button>
+            </div>
+          </div>
+        )}
         <div className="admin-config-section">
           <div className="admin-config-title">用户级参数（前端覆盖）</div>
           {userItems.map(renderItem)}

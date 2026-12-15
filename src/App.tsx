@@ -10,9 +10,12 @@ import AIDataManager from './components/AIDataManager';
 import KeyboardHelp from './components/KeyboardHelp';
 import WebGLNotice from './components/WebGLNotice';
 import AdminConfigPanel from './components/AdminConfigPanel';
+import AnnouncementBanner from './components/AnnouncementBanner';
+import SiteFooter from './components/SiteFooter';
 import { useKeyboardNav } from './hooks/useKeyboardNav';
 import { useGraphStore } from './store/graphStore';
 import { useAIStore } from './store/aiStore';
+import { useFeatureStore } from './store/featureStore';
 import { applyAnalysis } from './engine/applyAnalysis';
 import { MockDataSource } from './datasource/MockDataSource';
 import { RealDataSource } from './datasource/RealDataSource';
@@ -45,6 +48,16 @@ export default function App() {
   const showWebglNotice = useCallback(() => setWebglNoticeOpen(true), []);
   useKeyboardNav({ helpOpen: kbdHelpOpen, toggleHelp: toggleKbdHelp });
 
+  // V4-T20：访问埋点（每会话一次，避免刷新重复计数）
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem('market-link:visited')) {
+        sessionStorage.setItem('market-link:visited', '1');
+        fetch('/api/visit', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+      }
+    } catch { /* 存储不可用时静默 */ }
+  }, []);
+
   // 注册模拟数据源（可拔插演示）
   useEffect(() => {
     const ids = Object.keys(useGraphStore.getState().graph.nodes);
@@ -53,6 +66,14 @@ export default function App() {
     dsRef.current = ds;
     // 初始注入一帧模拟行情，避免全图灰暗、便于直观看到配色与联动
     ds.getQuotes().then((quotes) => useGraphStore.getState().applyQuotes(quotes));
+    // V4-T18：加载功能开关，关闭 data_driven 时重置权重模式为规则
+    useFeatureStore.getState().load().then(() => {
+      const f = useFeatureStore.getState().flags;
+      const wm = useGraphStore.getState().weightMode;
+      if ((wm === 'data' && f.data_driven === false) || (wm === 'mixed' && f.mixed_mode === false)) {
+        useGraphStore.getState().setWeightMode('rule');
+      }
+    }).catch(() => {});
     // V3-T10：加载后端配置（含帮助元数据），应用用户级默认值（α/刷新频率）
     loadRuntimeConfig().then(() => {
       const alphaDefault = resolveValue('alpha');
@@ -119,6 +140,7 @@ export default function App() {
   return (
     <div className="app">
       <Toolbar onApplyScenario={handleApplyScenario} quoteStatus={quoteStatus} onOpenAdminConfig={() => setAdminConfigOpen(true)} />
+      <AnnouncementBanner />
       <div className="workspace">
         <main className="canvas-wrap">
           {viewMode === '3d' ? <GraphCanvas3D onWebGLUnavailable={showWebglNotice} /> : <GraphCanvas />}
@@ -135,6 +157,7 @@ export default function App() {
       <KeyboardHelp open={kbdHelpOpen} onClose={() => setKbdHelpOpen(false)} />
       <WebGLNotice open={webglNoticeOpen} onClose={() => setWebglNoticeOpen(false)} />
       <AdminConfigPanel open={adminConfigOpen} onClose={() => setAdminConfigOpen(false)} />
+      <SiteFooter compact />
     </div>
   );
 }

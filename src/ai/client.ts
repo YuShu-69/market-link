@@ -12,8 +12,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error((data as { error?: string }).error || `HTTP ${resp.status}`);
+  const data = await resp.json().catch(() => ({})) as { error?: string; code?: string };
+  if (!resp.ok) {
+    const err = new Error(data.error || `HTTP ${resp.status}`) as Error & { code?: string };
+    err.code = data.code; // 透传业务错误码（如 QUOTA_EXCEEDED），供 UI 引导
+    throw err;
+  }
   return data as T;
 }
 

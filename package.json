@@ -16,11 +16,14 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "bcryptjs": "^3.0.3",
     "cytoscape": "^3.30.2",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
+    "jose": "^6.3.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-router-dom": "^7.18.7",
     "three": "^0.187.0",
     "zustand": "^4.5.5"
   },

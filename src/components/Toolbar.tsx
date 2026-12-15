@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useGraphStore } from '../store/graphStore';
 import { useAIStore } from '../store/aiStore';
+import { useAuthStore } from '../store/authStore';
+import { useFeatureStore } from '../store/featureStore';
+import NotificationBell from './NotificationBell';
+import { guestConsumeScenario } from '../utils/guestLimit';
 import { CATEGORY_META } from '../config/categories';
 import { SCENARIOS } from '../datasource/DataSource';
 import type { DataSourceMode, SourceHealthInfo, WeightMode } from '../types';
@@ -48,6 +53,14 @@ export default function Toolbar({
   const alpha = useGraphStore((s) => s.alpha);
   const setAlpha = useGraphStore((s) => s.setAlpha);
   const setManagerOpen = useAIStore((s) => s.setManagerOpen);
+  // V4-T18：功能开关（关闭的模式按钮隐藏）
+  const featOn = useFeatureStore((s) => s.isOn);
+  // V4：登录态（后台入口仅 admin 可见；游客引导登录）
+  const authUser = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const navigate = useNavigate();
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [guestTip, setGuestTip] = useState('');
 
   const [saveName, setSaveName] = useState('');
   const [showScenarios, setShowScenarios] = useState(false);
@@ -105,8 +118,12 @@ export default function Toolbar({
       <div className="toolbar-group weight-group">
         <div className="seg">
           <button className={weightMode === 'rule' ? 'active' : ''} onClick={() => setWeightMode('rule')} title="仅用专家规则权重（V2 行为）">规则</button>
-          <button className={weightMode === 'data' ? 'active' : ''} onClick={() => setWeightMode('data')} title="仅用历史相关性权重">数据</button>
-          <button className={weightMode === 'mixed' ? 'active' : ''} onClick={() => setWeightMode('mixed')} title="规则与数据加权融合">混合</button>
+          {featOn('data_driven') && (
+            <button className={weightMode === 'data' ? 'active' : ''} onClick={() => setWeightMode('data')} title="仅用历史相关性权重">数据</button>
+          )}
+          {featOn('mixed_mode') && (
+            <button className={weightMode === 'mixed' ? 'active' : ''} onClick={() => setWeightMode('mixed')} title="规则与数据加权融合">混合</button>
+          )}
         </div>
         {weightMode === 'mixed' && (
           <span className="alpha-ctrl" title="专家规则占比 α，其余为历史数据">
@@ -153,9 +170,18 @@ export default function Toolbar({
         <button onClick={() => setShowScenarios((v) => !v)}>▣ 场景{scenarioName ? ` · ${scenarioName}` : ''}</button>
         {showScenarios && (
           <div className="dropdown">
+            {guestTip && <div className="guest-limit-tip">⚠ {guestTip} · <a href="/register">立即注册 →</a></div>}
             <div className="dropdown-row">
               <input placeholder="场景名" value={saveName} onChange={(e) => setSaveName(e.target.value)} />
-              <button onClick={() => { if (saveName.trim()) { saveScenario(saveName.trim()); setSaveName(''); } }}>保存</button>
+              <button onClick={() => {
+                if (!saveName.trim()) return;
+                // V4-T6：游客每天限存 1 次场景
+                if (!authUser && !guestConsumeScenario()) {
+                  setGuestTip('游客每天仅可保存 1 个场景，注册后不限');
+                  return;
+                }
+                saveScenario(saveName.trim()); setSaveName(''); setGuestTip('');
+              }}>保存</button>
             </div>
             <div className="dropdown-list">
               {scenarios.length === 0 && <div className="muted pad">暂无已保存场景</div>}
@@ -186,7 +212,37 @@ export default function Toolbar({
 
       <div className="toolbar-group">
         <button onClick={() => setManagerOpen(true)} title="查看/回撤 AI 变更与分析日志">✦ AI 数据</button>
-        <button onClick={() => onOpenAdminConfig?.()} title="系统/用户参数配置（含帮助说明）">⚙ 后台配置</button>
+        {authUser?.role === 'admin' && (
+          <button onClick={() => onOpenAdminConfig?.()} title="系统/用户参数配置（含帮助说明）">⚙ 后台配置</button>
+        )}
+      </div>
+
+      <NotificationBell />
+
+      <div className="toolbar-group user-group">
+        {authUser ? (
+          <>
+            <button className="user-chip" onClick={() => setShowUserMenu((v) => !v)} title="账号菜单">
+              👤 {authUser.nickname || authUser.username}
+            </button>
+            {showUserMenu && (
+              <div className="dropdown user-dropdown">
+                <div className="user-info">
+                  <b>{authUser.nickname || authUser.username}</b>
+                  <span>{authUser.emailMasked} · {authUser.role === 'admin' ? '管理员' : authUser.role === 'member' ? '会员' : '注册用户'}</span>
+                </div>
+                <Link to="/me" onClick={() => setShowUserMenu(false)}>用户中心</Link>
+                {authUser.role === 'admin' && <Link to="/admin" onClick={() => setShowUserMenu(false)}>管理后台</Link>}
+                <button onClick={async () => { await logout(); setShowUserMenu(false); navigate('/'); }}>登出</button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <Link to="/login" className="auth-link">登录</Link>
+            <Link to="/register" className="auth-link primary">注册</Link>
+          </>
+        )}
       </div>
     </header>
   );

@@ -4,6 +4,8 @@ import { CATEGORY_MAP } from '../config/categories';
 import { getNodeDescription } from '../config/descriptions';
 import { getNodeColor, getDirectionArrow, formatChange } from '../engine/color';
 import { buildTracePath } from '../engine/trace';
+import { useAuthStore } from '../store/authStore';
+import { guestCanChange, guestConsumeChange } from '../utils/guestLimit';
 
 export default function NodePanel() {
   const selectedId = useGraphStore((s) => s.selectedId);
@@ -14,6 +16,8 @@ export default function NodePanel() {
   const toggleNodeHidden = useGraphStore((s) => s.toggleNodeHidden);
   const deleteNode = useGraphStore((s) => s.deleteNode);
   const nodes = useGraphStore((s) => s.graph.nodes);
+  const authUser = useAuthStore((s) => s.user);
+  const [guestTip, setGuestTip] = useState('');
 
   const node = selectedId ? graph.nodes[selectedId] : null;
   const [draft, setDraft] = useState<number>(0);
@@ -49,6 +53,12 @@ export default function NodePanel() {
   const outgoing = graph.edges.filter((e) => e.source === node.id);
 
   const apply = (value: number) => {
+    // V4-T6：游客限 1 个板块调控，超限提示注册（同一板块可反复调）
+    if (!authUser && !guestCanChange(node.id)) {
+      setGuestTip('游客仅可体验 1 个板块的调控，注册后解锁全部功能');
+      return;
+    }
+    if (!authUser) { guestConsumeChange(node.id); setGuestTip(''); }
     const v = Math.max(-20, Math.min(20, value));
     setDraft(v);
     setInput(v.toFixed(2));
@@ -101,6 +111,7 @@ export default function NodePanel() {
 
       <section className="panel-section">
         <div className="section-label">手动调控 <span className="hint-inline">拖动滑块或输入精确值</span></div>
+        {guestTip && <div className="guest-limit-tip">⚠ {guestTip} · <a href="/register">立即注册 →</a></div>}
         <input
           type="range"
           min={-20}

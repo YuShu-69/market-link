@@ -13,6 +13,7 @@ export interface AIState {
   inputText: string;
   loading: boolean;
   error: string | null;
+  errorCode: string | null;   // V4：业务错误码（QUOTA_EXCEEDED → 引导会员页）
   /** 原始分析结果 */
   rawResult: AIAnalysisResult | null;
   /** 用户逐条修正后的结果（与 rawResult 同构，impacts 可增删标记） */
@@ -54,6 +55,7 @@ export const useAIStore = create<AIState>((set, get) => ({
   inputText: '',
   loading: false,
   error: null,
+  errorCode: null,
   rawResult: null,
   revisedResult: null,
   ignored: {},
@@ -72,10 +74,10 @@ export const useAIStore = create<AIState>((set, get) => ({
   runAnalyze: async () => {
     const { inputType, inputText } = get();
     if (!inputText.trim()) {
-      set({ error: '请输入新闻文本或 URL' });
+      set({ error: '请输入新闻文本或 URL', errorCode: null });
       return;
     }
-    set({ loading: true, error: null });
+    set({ loading: true, error: null, errorCode: null });
     try {
       const res = await api.analyze({ type: inputType, content: inputText.trim() });
       const raw: AIAnalysisResult = { summary: res.summary, impacts: res.impacts, newNodes: res.newNodes };
@@ -92,7 +94,8 @@ export const useAIStore = create<AIState>((set, get) => ({
       // 上报分析日志（未应用）
       api.postLog({ inputType, inputContent: inputText.trim(), rawResult: raw, revisedResult: raw, applied: false, model: res._meta?.provider, durationMs: res._meta?.durationMs }).catch(() => {});
     } catch (err) {
-      set({ loading: false, error: err instanceof Error ? err.message : String(err) });
+      const e = err as Error & { code?: string };
+      set({ loading: false, error: e.message, errorCode: e.code ?? null });
     }
   },
 
@@ -113,7 +116,7 @@ export const useAIStore = create<AIState>((set, get) => ({
 
   closeResult: () => set({ resultOpen: false }),
 
-  resetAnalysis: () => set({ rawResult: null, revisedResult: null, ignored: {}, nodeIncluded: {}, resultOpen: false, meta: null, error: null }),
+  resetAnalysis: () => set({ rawResult: null, revisedResult: null, ignored: {}, nodeIncluded: {}, resultOpen: false, meta: null, error: null, errorCode: null }),
 
   setManagerOpen: (v) => set({ managerOpen: v }),
 
